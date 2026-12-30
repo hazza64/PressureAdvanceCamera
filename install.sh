@@ -131,7 +131,21 @@ EOF
   echo "  overlay: http://$(hostname -I | awk '{print $1}'):$OVERLAY_PORT"
 fi
 
-# --- 6. CLI ----------------------------------------------------------------
+# --- 6. Mainsail update panel ----------------------------------------------
+say "Update manager"
+MRCONF_MAIN="$CONFIG_DIR/moonraker.cfg"
+if [ -f "$MRCONF_MAIN" ] && ! grep -q "\[update_manager repo pa_nc\]" "$MRCONF_MAIN"; then
+  cp "$MRCONF_MAIN" "$MRCONF_MAIN.bak-pa_nc-upd"
+  cat >> "$MRCONF_MAIN" <<EOF
+
+[update_manager repo pa_nc]
+path: $INSTALL_DIR
+primary_branch: $REPO_BRANCH
+EOF
+  echo "  added pa_nc to Mainsail update panel (restart moonraker to pick up)"
+fi
+
+# --- 7. CLI ----------------------------------------------------------------
 say "CLI"
 sudo ln -sf "$INSTALL_DIR/run.sh" /usr/local/bin/pa_nc 2>/dev/null \
   && echo "  'pa_nc' command installed" || warn "could not symlink /usr/local/bin/pa_nc (permissions)"
