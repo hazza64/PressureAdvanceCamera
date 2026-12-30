@@ -18,9 +18,9 @@ rm -f "$CONFIG_DIR/pa_nc.cfg"
 if [ -f "$CONFIG_DIR/printer.cfg" ]; then
   sed -i '/^\[include pa_nc.cfg\]/d' "$CONFIG_DIR/printer.cfg"
 fi
-if [ -f "$CONFIG_DIR/moonraker.cfg" ]; then
-  sed -i '/\[shell_command pa_nc_calibrate\]/,+2d' "$CONFIG_DIR/moonraker.cfg"
-fi
+for MR in "$CONFIG_DIR/moonraker.conf" "$CONFIG_DIR/moonraker.cfg"; do
+  [ -f "$MR" ] && sed -i '/\[shell_command pa_nc_calibrate\]/,+2d' "$MR" || true
+done
 sudo rm -f /usr/local/bin/pa_nc
 
 if [ "${1:-}" = "--purge" ]; then

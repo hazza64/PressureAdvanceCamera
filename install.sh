@@ -73,6 +73,8 @@ fi
 # --- 4. Klipper macro ------------------------------------------------------
 say "Klipper macro"
 [ -d "$CONFIG_DIR" ] || die "klipper config dir $CONFIG_DIR not found (use --config-dir)"
+MRCONF="$CONFIG_DIR/moonraker.conf"
+[ -f "$MRCONF" ] || MRCONF="$CONFIG_DIR/moonraker.cfg"
 HELPER=0
 if grep -rq "SHELL_SCRIPT" "$CONFIG_DIR" 2>/dev/null || [ -d "$HOME/klipper-config-helper" ]; then
   HELPER=1
@@ -80,13 +82,12 @@ fi
 if [ "$HELPER" = 1 ]; then
   cp "$INSTALL_DIR/macros/pa_nc_ch.cfg" "$CONFIG_DIR/pa_nc.cfg"
   echo "  installed klipper-config-helper variant (SHELL_SCRIPT)"
-  echo "  ensure this exists in moonraker.cfg:"
+  echo "  ensure this exists in moonraker config:"
   echo "    [gcode_shell_script pa_nc_calibrate]"
   echo "    command: $INSTALL_DIR/run.sh"
   echo "    verbose: True"
 else
   cp "$INSTALL_DIR/macros/pa_nc.cfg" "$CONFIG_DIR/pa_nc.cfg"
-  MRCONF="$CONFIG_DIR/moonraker.cfg"
   if [ -f "$MRCONF" ] && ! grep -q "\[shell_command pa_nc_calibrate\]" "$MRCONF"; then
     cp "$MRCONF" "$MRCONF.bak-pa_nc"
     cat >> "$MRCONF" <<EOF
@@ -95,7 +96,7 @@ else
 command: $INSTALL_DIR/run.sh
 verbose: True
 EOF
-    echo "  added [shell_command pa_nc_calibrate] to moonraker.cfg"
+    echo "  added [shell_command pa_nc_calibrate] to $(basename "$MRCONF")"
   fi
 fi
 PCFG="$CONFIG_DIR/printer.cfg"
@@ -133,14 +134,16 @@ fi
 
 # --- 6. Mainsail update panel ----------------------------------------------
 say "Update manager"
-MRCONF_MAIN="$CONFIG_DIR/moonraker.cfg"
-if [ -f "$MRCONF_MAIN" ] && ! grep -q "\[update_manager repo pa_nc\]" "$MRCONF_MAIN"; then
-  cp "$MRCONF_MAIN" "$MRCONF_MAIN.bak-pa_nc-upd"
-  cat >> "$MRCONF_MAIN" <<EOF
+if [ -f "$MRCONF" ] && ! grep -q "\[update_manager pa_nc\]" "$MRCONF"; then
+  cp "$MRCONF" "$MRCONF.bak-pa_nc-upd"
+  cat >> "$MRCONF" <<EOF
 
-[update_manager repo pa_nc]
+[update_manager pa_nc]
+type: git_repo
 path: $INSTALL_DIR
+origin: $REPO_URL
 primary_branch: $REPO_BRANCH
+managed_services: klipper
 EOF
   echo "  added pa_nc to Mainsail update panel (restart moonraker to pick up)"
 fi
