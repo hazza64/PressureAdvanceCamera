@@ -270,6 +270,177 @@ def run_scan(mr, cfg, lines, scan_dir):
     return run_scan_continuous(mr, cfg, lines, scan_dir)
 
 
+class LiveRecorder:
+    """EXPERIMENTAL (--live): record band crops + nozzle Y during printing.
+
+    Measures the bead at the deposition point while the line is being
+    printed, instead of on the post-print sweep. The camera is toolhead
+    mounted, so the deposition point is stationary in frame; whether it
+    actually sits on the fixed focal arc at extrusion height is the open
+    question this experiment answers. Only the band crop is kept per frame
+    (~14 KB) so a multi-minute lines block stays RAM-cheap.
+    """
+
+    def __init__(self, cfg, mr):
+        snap = cfg.get("camera", "snapshot_url")
+        self.stream_url = snap.replace("?action=snapshot", "?action=stream")
+        self.mr = mr
+        self.latency = cfg.getfloat("scan", "cam_latency_s", fallback=0.10)
+        self.top = cfg.getint("camera", "measure_row_top", fallback=0)
+        self.bot = cfg.getint("camera", "measure_row_bottom", fallback=0)
+        self.cx = cfg.getint("camera", "search_center_x", fallback=0)
+        self.hw = cfg.getint("camera", "search_halfwidth", fallback=0)
+        self.ppm = cfg.getfloat("camera", "px_per_mm")
+        self.raw = []       # (monotonic_t, band crop uint8)
+        self.hist = []      # (monotonic_t, nozzle_y)
+        self._rec = threading.Event()
+        self._stop = threading.Event()
+        self.cap = None
+        self.th = None
+        self.ph = None
+
+    def start(self):
+        self.cap = cv2.VideoCapture(self.stream_url)
+        if not self.cap.isOpened():
+            self.cap = None
+            print("[pa_nc] live: stream open failed; live recording disabled")
+            return False
+        self.th = threading.Thread(target=self._reader, daemon=True)
+        self.ph = threading.Thread(target=self._poller, daemon=True)
+        self.th.start()
+        self.ph.start()
+        time.sleep(0.25)  # drain stale buffered frames
+        self._rec.set()
+        return True
+
+    def _reader(self):
+        while not self._stop.is_set():
+            ok, bgr = self.cap.read()
+            if not ok:
+                continue
+            if self._rec.is_set():
+                t = time.monotonic()
+                g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+                self.raw.append((t, g[self.top:self.bot,
+                                      self.cx - self.hw:self.cx + self.hw].copy()))
+
+    def _poller(self):
+        import requests as _rq
+        s = _rq.Session()
+        base = self.mr.base
+        while not self._stop.is_set():
+            try:
+                ta = time.monotonic()
+                r = s.get(f"{base}/printer/objects/query",
+                          params={"motion_report": ""}, timeout=2)
+                tb = time.monotonic()
+                r.raise_for_status()
+                lp = r.json()["result"]["status"]["motion_report"]["live_position"]
+                self.hist.append((0.5 * (ta + tb), lp[1]))
+            except Exception:
+                pass
+            time.sleep(0.02)
+
+    def stop(self):
+        if self.cap is None:
+            return self
+        self._rec.clear()
+        self._stop.set()
+        time.sleep(0.1)
+        self.th.join(timeout=2.0)
+        self.ph.join(timeout=2.0)
+        self.cap.release()
+        self.cap = None
+        self.hist.sort()
+        return self
+
+    def samples(self):
+        """[(nozzle_y, width_mm)] — bead y before the window-offset shift is
+        recovered by compare_live()."""
+        if not self.raw or len(self.hist) < 10:
+            return []
+        ht = [h[0] for h in self.hist]
+        hy = [h[1] for h in self.hist]
+        band_rows = (0, self.bot - self.top)
+        out = []
+        for t, crop in self.raw:
+            tm = t - self.latency
+            if tm < ht[0] or tm > ht[-1]:
+                continue
+            i = bisect.bisect_left(ht, tm)
+            if i == 0:
+                y = hy[0]
+            elif i >= len(ht):
+                y = hy[-1]
+            else:
+                f = (tm - ht[i - 1]) / max(ht[i] - ht[i - 1], 1e-9)
+                y = hy[i - 1] + f * (hy[i] - hy[i - 1])
+            m = analyzer.measure_width(crop, band_rows, self.hw, self.hw, self.ppm)
+            if m["ok"]:
+                out.append((float(y), m["width_mm"]))
+        return out
+
+
+def compare_live(rec, frames, lines, pas, cfg, sweep_scores, sweep_best_pa, label=""):
+    """Correlate the live (during-print) trace against the sweep profile.
+
+    The bead visible in the window at frame time was deposited when the
+    nozzle sat d mm behind the window; d (plus any residual latency error)
+    is recovered by cross-correlating the live width trace against the
+    sweep width trace. Then score each line from live data and compare
+    rankings with the sweep scores.
+    """
+    samples = rec.samples()
+    tag = f"[{label}] " if label else ""
+    if len(samples) < 100:
+        print(f"[pa_nc] live: only {len(samples)} usable samples — inconclusive")
+        return None
+    prof_all = analyzer.profile_from_frames(
+        frames,
+        (cfg.getint("camera", "measure_row_top"),
+         cfg.getint("camera", "measure_row_bottom")),
+        cfg.getint("camera", "search_center_x"),
+        cfg.getint("camera", "search_halfwidth"),
+        cfg.getfloat("camera", "px_per_mm"))
+    if len(prof_all) < 100:
+        print(f"[pa_nc] live: sweep profile too sparse to correlate")
+        return None
+    sy = np.array([p[0] for p in prof_all])
+    sw = np.array([p[1] for p in prof_all])
+    ly = np.array([s[0] for s in samples])
+    lw = np.array([s[1] for s in samples])
+    best_s, best_c = 0.0, -2.0
+    for s in np.arange(-2.0, 25.0, 0.5):
+        wi = np.interp(ly + s, sy, sw, left=np.nan, right=np.nan)
+        m = np.isfinite(wi)
+        if m.sum() < 50:
+            continue
+        c = float(np.corrcoef(lw[m], wi[m])[0, 1])
+        if c > best_c:
+            best_c, best_s = c, float(s)
+    print(f"[pa_nc] live {tag}vs sweep: {len(samples)} samples, "
+          f"window offset {best_s:+.1f} mm, corr={best_c:.3f}")
+    live_scores = []
+    for i, pa in enumerate(pas):
+        _, ly0, ly1, t1, t2 = lines[i]
+        prof_i = [(y + best_s, w) for y, w in samples
+                  if (ly0 + 2.0) <= (y + best_s) <= (ly1 - 2.0)]
+        if len(prof_i) < 60:
+            live_scores.append(float("inf"))
+        else:
+            live_scores.append(analyzer.score_line(prof_i, (t1, t2)))
+    print(f"[pa_nc] live {tag}sweep comparison:")
+    print("      PA      sweep      live")
+    for pa, s_sw, s_lv in zip(pas, [float(x) for x in sweep_scores], live_scores):
+        print(f"   {pa:.4f}   {s_sw:8.4f}   {s_lv:8.4f}")
+    live_pa = None
+    if any(math.isfinite(s) for s in live_scores):
+        live_pa, _ = analyzer.pick_best_pa(live_scores, pas)
+    print(f"[pa_nc] live best PA={live_pa} (sweep best PA={sweep_best_pa})")
+    return {"shift_mm": best_s, "corr": best_c, "n_samples": len(samples),
+            "scores": live_scores, "best_pa": live_pa}
+
+
 def score_frames(frames, lines, pas, cfg, label=""):
     """Score all lines from a scan pass. Trims 2 mm off line start/end seams."""
     band = (cfg.getint("camera", "measure_row_top"),
@@ -310,11 +481,12 @@ def is_good_read(valid_count, total_lines, best_score, max_good_score):
     return valid_count >= min_valid and math.isfinite(best_score) and best_score <= max_good_score
 
 
-def submit_pattern(mr, pat):
+def submit_pattern(mr, pat, recorder=None):
     """Split pattern gcode into heat / home+mesh+purge / print lines by
     command markers (not positional indices) and submit each fire-and-forget
     so no single HTTP request outlives the 60 s nginx proxy_read_timeout.
     The lines block carries the completion watermark; wait_idle() polls it.
+    recorder: optional LiveRecorder started just before the lines block.
     Returns lines."""
     gcode, lines, _, _ = generate_pattern(pat)
     cmds = gcode.split("\n")
@@ -354,9 +526,13 @@ def submit_pattern(mr, pat):
         mr.gcode(heat, wait_complete=False)
     if home:
         mr.gcode(home, wait_complete=False)
+    if recorder is not None and not recorder.start():
+        recorder = None
     wm = mr.gcode(lines_g, wait_complete=False,
                   expect_s=setup_s + dur + 30.0)
     mr.wait_idle(watermark=wm)
+    if recorder is not None:
+        recorder.stop()
     return lines
 
 
@@ -410,6 +586,10 @@ def main():
     ap.add_argument("--scan-only", action="store_true",
                     help="with --skip-pattern: scan the bed now instead of "
                          "loading frames from --out")
+    ap.add_argument("--live", action="store_true",
+                    help="EXPERIMENTAL: also measure the bead at the "
+                         "deposition point during printing and compare with "
+                         "the sweep (focus at extrusion height unverified)")
     args = ap.parse_args()
 
     cfg = load_conf(args.conf)
@@ -429,6 +609,7 @@ def main():
     max_good_score = cfg.getfloat("pattern", "max_good_score", fallback=0.22)
     do_fine = cfg.getboolean("pattern", "fine_pass", fallback=True) and not args.no_fine
     fine_span = cfg.getfloat("pattern", "fine_span", fallback=0.03)
+    live_on = args.live or cfg.getboolean("scan", "live_measure", fallback=False)
 
     need_mr = (not args.skip_pattern) or args.scan_only
     mr = None
@@ -474,7 +655,8 @@ def main():
                 label = f"coarse-{attempt + 1}@X{x_pos:.0f}"
                 print(f"[pa_nc] printing {label} ({len(pas_coarse)} lines, "
                       f"PA {pas_coarse[0]:.4f}..{pas_coarse[-1]:.4f})")
-                lines = submit_pattern(mr, pat)
+                rec = LiveRecorder(cfg, mr) if live_on else None
+                lines = submit_pattern(mr, pat, rec)
                 # TODO(multi-tool): once the StealthChanger is live, toolchange
                 # to the StealthBurner head here so its nozzle cam does the scan.
                 if args.pattern_only:
@@ -488,6 +670,10 @@ def main():
                     "stage": label, "x": x_pos, "pa_values": pas_coarse,
                     "scores": scores, "best_pa": pa_cand, "best_score": score_cand,
                 })
+                if rec is not None and rec.raw:
+                    passes_log[-1]["live"] = compare_live(
+                        rec, frames, lines, pas_coarse, cfg,
+                        scores, pa_cand, label=label)
                 if pa_cand is not None:
                     best_pa, best_i = pa_cand, idx_cand
                 if is_good_read(valid, len(pas_coarse), score_cand, max_good_score):
@@ -511,7 +697,8 @@ def main():
                 label_f = f"fine@X{x_pos:.0f}"
                 print(f"[pa_nc] printing {label_f} ({len(pas_fine)} lines, "
                       f"PA {pas_fine[0]:.4f}..{pas_fine[-1]:.4f})")
-                lines_f = submit_pattern(mr, pat_f)
+                rec_f = LiveRecorder(cfg, mr) if live_on else None
+                lines_f = submit_pattern(mr, pat_f, rec_f)
                 scan_dir_f = os.path.join(args.out, f"scan_{label_f}")
                 frames_f = run_scan(mr, cfg, lines_f, scan_dir_f)
                 scores_f, valid_f, pa_f, idx_f, score_f = score_frames(
@@ -520,6 +707,10 @@ def main():
                     "stage": label_f, "x": x_pos, "pa_values": pas_fine,
                     "scores": scores_f, "best_pa": pa_f, "best_score": score_f,
                 })
+                if rec_f is not None and rec_f.raw:
+                    passes_log[-1]["live"] = compare_live(
+                        rec_f, frames_f, lines_f, pas_fine, cfg,
+                        scores_f, pa_f, label=label_f)
                 if is_good_read(valid_f, len(pas_fine), score_f, max_good_score) and pa_f is not None:
                     best_pa, best_i, scores = pa_f, idx_f, scores_f
                 else:
