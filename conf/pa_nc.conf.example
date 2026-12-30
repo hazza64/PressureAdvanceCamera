@@ -63,6 +63,14 @@ mode: continuous
 speed_mm_s: 15.0
 cam_latency_s: 0.041
 save_every_mm: 2.0
+# Post-wipe ooze watchdog: after the pattern's park-retract + hot wipe and
+# before the scan, watch the nozzle-tip ROI for fresh drool (bright-pixel
+# growth vs the just-wiped baseline). Warns and records in result.json,
+# never aborts; frames saved under <scan_dir>/ooze/ for review.
+ooze_check: True
+ooze_frames: 6
+ooze_interval: 3.0
+ooze_px: 150
 step_mm: 2.0
 settle_s: 0.35
 margin_mm: 3.0

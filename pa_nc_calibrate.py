@@ -270,6 +270,56 @@ def run_scan(mr, cfg, lines, scan_dir):
     return run_scan_continuous(mr, cfg, lines, scan_dir)
 
 
+def ooze_check(mr, cfg, out_dir):
+    """Post-wipe ooze watchdog: watch the nozzle tip for fresh drool.
+
+    Called after the pattern's park-retract + hot wipe, BEFORE the scan.
+    The camera rides the toolhead, so the tip sits at a fixed spot in the
+    frame; a drool bead growing below it adds bright pixels over time.
+    Baseline = median of the first frames (tip just wiped); flag if a
+    later frame exceeds baseline + ooze_px. Warn and record, never abort:
+    the operator decides what a flag means. Frames saved for review.
+    """
+    if not cfg.getboolean("scan", "ooze_check", fallback=True):
+        return None
+    snap = cfg.get("camera", "snapshot_url")
+    n = cfg.getint("scan", "ooze_frames", fallback=6)
+    interval = cfg.getfloat("scan", "ooze_interval", fallback=3.0)
+    thresh = cfg.getint("scan", "ooze_px", fallback=150)
+    top = cfg.getint("camera", "measure_row_top")
+    cx = cfg.getint("camera", "search_center_x")
+    half = cfg.getint("camera", "search_halfwidth")
+    roi = (slice(max(0, top - 100), max(1, top - 20)),
+           slice(max(0, cx - half), cx + half))
+    counts = []
+    frames_dir = os.path.join(out_dir, "ooze")
+    try:
+        os.makedirs(frames_dir, exist_ok=True)
+    except OSError:
+        pass
+    for i in range(n):
+        try:
+            frame = analyzer_capture(snap)
+        except Exception as exc:
+            print(f"[pa_nc] ooze check: capture failed ({exc}); skipping")
+            return None
+        counts.append(int(np.count_nonzero(frame[roi] > 200)))
+        try:
+            cv2.imwrite(os.path.join(frames_dir, f"ooze_{i:02d}.jpg"), frame)
+        except OSError:
+            pass
+        if i < n - 1:
+            time.sleep(interval)
+    baseline = int(np.median(counts[:2]))
+    growth = max(counts[2:]) - baseline if len(counts) > 2 else 0
+    flagged = growth > thresh
+    msg = ("FRESH OOZE" if flagged else "tip clean")
+    print(f"[pa_nc] ooze check: {msg} (bright px {counts}, "
+          f"baseline {baseline}, growth {growth}, thresh {thresh})")
+    return {"counts": counts, "baseline": baseline, "growth": growth,
+            "flagged": flagged}
+
+
 def score_frames(frames, lines, pas, cfg, label=""):
     """Score all lines from a scan pass. Trims 2 mm off line start/end seams."""
     band = (cfg.getint("camera", "measure_row_top"),
@@ -488,12 +538,14 @@ def main():
                     print("[pa_nc] pattern printed; stopping for camera calibration")
                     return
                 scan_dir = os.path.join(args.out, f"scan_{label}")
+                ooze = ooze_check(mr, cfg, scan_dir)
                 frames = run_scan(mr, cfg, lines, scan_dir)
                 scores, valid, pa_cand, idx_cand, score_cand = score_frames(
                     frames, lines, pas_coarse, cfg, label=label)
                 passes_log.append({
                     "stage": label, "x": x_pos, "pa_values": pas_coarse,
                     "scores": scores, "best_pa": pa_cand, "best_score": score_cand,
+                    "ooze": ooze,
                 })
                 if pa_cand is not None:
                     best_pa, best_i = pa_cand, idx_cand
@@ -520,12 +572,14 @@ def main():
                       f"PA {pas_fine[0]:.4f}..{pas_fine[-1]:.4f})")
                 lines_f = submit_pattern(mr, pat_f)
                 scan_dir_f = os.path.join(args.out, f"scan_{label_f}")
+                ooze_f = ooze_check(mr, cfg, scan_dir_f)
                 frames_f = run_scan(mr, cfg, lines_f, scan_dir_f)
                 scores_f, valid_f, pa_f, idx_f, score_f = score_frames(
                     frames_f, lines_f, pas_fine, cfg, label=label_f)
                 passes_log.append({
                     "stage": label_f, "x": x_pos, "pa_values": pas_fine,
-                    "scores": scores_f, "best_pa": pa_f, "best_score": score_f,
+                    "scores": scores_f,
+                    "best_pa": pa_f, "best_score": score_f, "ooze": ooze_f,
                 })
                 if is_good_read(valid_f, len(pas_fine), score_f, max_good_score) and pa_f is not None:
                     best_pa, best_i, scores = pa_f, idx_f, scores_f
