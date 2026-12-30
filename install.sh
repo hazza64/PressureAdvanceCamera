@@ -70,34 +70,25 @@ else
   warn "$CONF exists — left untouched"
 fi
 
-# --- 4. Klipper macro ------------------------------------------------------
+# --- 4. Klipper macro + shell command extension ----------------------------
 say "Klipper macro"
 [ -d "$CONFIG_DIR" ] || die "klipper config dir $CONFIG_DIR not found (use --config-dir)"
 MRCONF="$CONFIG_DIR/moonraker.conf"
 [ -f "$MRCONF" ] || MRCONF="$CONFIG_DIR/moonraker.cfg"
-HELPER=0
-if grep -rq "SHELL_SCRIPT" "$CONFIG_DIR" 2>/dev/null || [ -d "$HOME/klipper-config-helper" ]; then
-  HELPER=1
-fi
-if [ "$HELPER" = 1 ]; then
+if [ -d "$HOME/klipper-config-helper" ]; then
   cp "$INSTALL_DIR/macros/pa_nc_ch.cfg" "$CONFIG_DIR/pa_nc.cfg"
   echo "  installed klipper-config-helper variant (SHELL_SCRIPT)"
-  echo "  ensure this exists in moonraker config:"
-  echo "    [gcode_shell_script pa_nc_calibrate]"
-  echo "    command: $INSTALL_DIR/run.sh"
-  echo "    verbose: True"
 else
-  cp "$INSTALL_DIR/macros/pa_nc.cfg" "$CONFIG_DIR/pa_nc.cfg"
-  if [ -f "$MRCONF" ] && ! grep -q "\[shell_command pa_nc_calibrate\]" "$MRCONF"; then
-    cp "$MRCONF" "$MRCONF.bak-pa_nc"
-    cat >> "$MRCONF" <<EOF
-
-[shell_command pa_nc_calibrate]
-command: $INSTALL_DIR/run.sh
-verbose: True
-EOF
-    echo "  added [shell_command pa_nc_calibrate] to $(basename "$MRCONF")"
+  KLIPPER_DIR="${KLIPPER_DIR:-$HOME/klipper}"
+  EXT="$KLIPPER_DIR/klippy/extras/gcode_shell_command.py"
+  if [ ! -f "$EXT" ]; then
+    curl -fsSL -o "$EXT" \
+      https://raw.githubusercontent.com/dw-0/kiauh/master/kiauh/extensions/gcode_shell_cmd/assets/gcode_shell_command.py \
+      && echo "  installed gcode_shell_command Klipper extension (by Arksine)" \
+      || warn "could not fetch gcode_shell_command.py — install it via KIAUH (Advanced > Shell Command)"
   fi
+  sed "s|^command: .*|command: $INSTALL_DIR/run.sh|" "$INSTALL_DIR/macros/pa_nc.cfg" > "$CONFIG_DIR/pa_nc.cfg"
+  echo "  installed macro + [gcode_shell_command pa_nc_calibrate]"
 fi
 PCFG="$CONFIG_DIR/printer.cfg"
 if ! grep -q "^\[include pa_nc.cfg\]" "$PCFG"; then
