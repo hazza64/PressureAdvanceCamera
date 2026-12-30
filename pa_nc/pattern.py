@@ -59,7 +59,11 @@ def generate_pattern(p):
     heat_end = home_end = 1
     # Mosquito direct-drive rule of thumb: normal line retract = nozzle diameter
     retract = round(nd, 2)
-    park_retract = 10.0
+    # Park retract for the hot inspection wait: Mosquito's melt zone is tiny,
+    # so ~3 mm fully relieves pressure. More is a Bowden habit: it hauls the
+    # melt column toward the heat break (heat-creep/clog risk) and can
+    # cavitate the nozzle. The ooze watchdog verifies this holds.
+    park_retract = 3.0
     setup = p.get("setup", True)
     wipe = p.get("wipe_macro", "")
     homed = str(p.get("homed_axes", ""))
@@ -106,7 +110,7 @@ def generate_pattern(p):
     elif setup == "reheat":
         # Subsequent pass (retry or fine sweep): already homed, QGL'd, meshed,
         # and bed-hot. Reheat (near-instant: nozzle is kept hot through the
-        # inspection sweep), restore the FULL parked filament (the 10 mm
+        # inspection sweep), restore the FULL parked filament (the 3 mm
         # anti-ooze park retract + the last line's retract), wipe, and prime.
         g.append("G0 Z20 F3000")
         g.append(f"M109 S{p['hotend_temp']}")
