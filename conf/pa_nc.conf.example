@@ -66,16 +66,3 @@ save_every_mm: 2.0
 step_mm: 2.0
 settle_s: 0.35
 margin_mm: 3.0
-# EXPERIMENTAL: also measure the bead at the deposition point while the
-# lines print, and print a live-vs-sweep comparison table afterwards.
-# The deposition point sits on the camera's fixed focal arc only if the
-# mount geometry allows it at extrusion height — unverified, hence opt-in.
-# Same as passing --live on the command line.
-live_measure: False
-# Live mode prints the pattern slower (mm/s). Bulge amplitude scales with
-# the speed swing; 5/40 keeps it far above the noise floor while giving the
-# camera ~0.75 frames/mm on the fast segment and gentler ramps. NOTE: this
-# changes the bead the SWEEP sees too (same lines) — score thresholds were
-# tuned at 10/100, so treat max_good_score as advisory on live runs.
-live_slow_speed: 5.0
-live_fast_speed: 40.0
