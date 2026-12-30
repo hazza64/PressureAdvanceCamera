@@ -271,14 +271,14 @@ def run_scan(mr, cfg, lines, scan_dir):
 
 
 def ooze_check(mr, cfg, out_dir):
-    """Post-wipe ooze watchdog: watch the nozzle tip for fresh drool.
+    """Post-wipe ooze watchdog at scan height: frame-diff for fresh drool.
 
-    Called after the pattern's park-retract + hot wipe, BEFORE the scan.
-    The camera rides the toolhead, so the tip sits at a fixed spot in the
-    frame; a drool bead growing below it adds bright pixels over time.
-    Baseline = median of the first frames (tip just wiped); flag if a
-    later frame exceeds baseline + ooze_px. Warn and record, never abort:
-    the operator decides what a flag means. Frames saved for review.
+    Moves to inspect_z first (the tip sits exactly where calibration put
+    it; at wipe-dock Z the frame is dark and the old brightness metric read
+    zeros). The camera is rigid on the stationary toolhead, so the static
+    scene — bed, tip, LEDs — cancels in a frame difference; only NEW
+    material, a drool bead growing below the tip, survives as positive-diff
+    pixels. Warn and record, never abort: the operator decides.
     """
     if not cfg.getboolean("scan", "ooze_check", fallback=True):
         return None
@@ -289,35 +289,44 @@ def ooze_check(mr, cfg, out_dir):
     top = cfg.getint("camera", "measure_row_top")
     cx = cfg.getint("camera", "search_center_x")
     half = cfg.getint("camera", "search_halfwidth")
-    roi = (slice(max(0, top - 100), max(1, top - 20)),
+    z = cfg.getfloat("camera", "inspect_z")
+    roi = (slice(max(0, top - 60), max(1, top - 5)),
            slice(max(0, cx - half), cx + half))
-    counts = []
+    try:
+        mr.gcode(f"G1 Z{z} F300\nM400")
+    except Exception:
+        return None
     frames_dir = os.path.join(out_dir, "ooze")
     try:
         os.makedirs(frames_dir, exist_ok=True)
     except OSError:
         pass
+    ref = None
+    growths = []
     for i in range(n):
         try:
             frame = analyzer_capture(snap)
         except Exception as exc:
             print(f"[pa_nc] ooze check: capture failed ({exc}); skipping")
             return None
-        counts.append(int(np.count_nonzero(frame[roi] > 200)))
+        if ref is None:
+            ref = frame.astype(np.int16)
+            growths.append(0)
+        else:
+            diff = frame.astype(np.int16) - ref
+            growths.append(int(np.count_nonzero(diff[roi] > 40)))
         try:
             cv2.imwrite(os.path.join(frames_dir, f"ooze_{i:02d}.jpg"), frame)
         except OSError:
             pass
         if i < n - 1:
             time.sleep(interval)
-    baseline = int(np.median(counts[:2]))
-    growth = max(counts[2:]) - baseline if len(counts) > 2 else 0
+    growth = max(growths[1:]) if len(growths) > 1 else 0
     flagged = growth > thresh
-    msg = ("FRESH OOZE" if flagged else "tip clean")
-    print(f"[pa_nc] ooze check: {msg} (bright px {counts}, "
-          f"baseline {baseline}, growth {growth}, thresh {thresh})")
-    return {"counts": counts, "baseline": baseline, "growth": growth,
-            "flagged": flagged}
+    msg = "FRESH OOZE" if flagged else "tip clean"
+    print(f"[pa_nc] ooze check: {msg} (new-material px {growths}, "
+          f"thresh {thresh})")
+    return {"growths": growths, "growth": growth, "flagged": flagged}
 
 
 def score_frames(frames, lines, pas, cfg, label=""):
@@ -403,9 +412,11 @@ def submit_pattern(mr, pat):
         mr.gcode(heat, wait_complete=False)
     if home:
         mr.gcode(home, wait_complete=False)
+    flagged = mr.set_pa_flag(0)    # False if the flag macro isn't installed
     wm = mr.gcode(lines_g, wait_complete=False,
                   expect_s=setup_s + dur + 30.0)
-    mr.wait_idle(watermark=wm)
+    if not (flagged and mr.wait_pa_flag(timeout=setup_s + dur + 240.0)):
+        mr.wait_idle(watermark=wm)
     return lines
 
 

@@ -57,6 +57,30 @@ class Moonraker:
         r.raise_for_status()
         return r.json()["result"]["status"]
 
+    def set_pa_flag(self, value):
+        """Reset/set the pattern completion flag (needs _pa_nc_flag macro)."""
+        try:
+            self.gcode("SET_GCODE_VARIABLE MACRO=_pa_nc_flag "
+                       f"VARIABLE=done VALUE={int(value)}")
+            return True
+        except Exception:
+            return False
+
+    def wait_pa_flag(self, timeout=900, poll=1.0):
+        """True when the pattern's trailing SET_GCODE_VARIABLE fired.
+        Returns False (caller falls back to the time watermark) if the flag
+        macro is not installed or the query shape changed."""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            try:
+                st = self.query(["gcode_macro _pa_nc_flag"])
+            except Exception:
+                return False
+            if st.get("gcode_macro _pa_nc_flag", {}).get("done"):
+                return True
+            time.sleep(poll)
+        return False
+
     def ensure_homed(self):
         """Home XY+Z if a restart/abort cleared kinematics (G1 needs it)."""
         axes = self.query(["toolhead"])["toolhead"].get("homed_axes", "")

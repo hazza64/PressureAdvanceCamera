@@ -155,6 +155,11 @@ def generate_pattern(p):
             g.append(wipe)
     elif wipe:
         g.append(wipe)
+    # Completion flag: direct gcode never changes print_stats state, so the
+    # script cannot poll "idle" — it polls THIS. Replaces the fixed-time
+    # watermark that made the scan wait out a cold-start estimate even when
+    # the machine finished early (warm start: minutes of dead time).
+    g.append("SET_GCODE_VARIABLE MACRO=_pa_nc_flag VARIABLE=done VALUE=1")
     # Split points: [0:heat_end] is heating (fire-and-forget, can take many
     # minutes), [heat_end:home_end] is home/mesh/wipe/purge (blocking, <60 s),
     # [home_end:] is the print lines (fire-and-forget + wait_idle). No single
