@@ -59,9 +59,29 @@ After install: restart Klipper, then do the one-time camera calibration below.
 - `macros/pa_nc.cfg` — Klipper `PA_NC` macro (stock Moonraker `shell_command`)
 - `macros/pa_nc_ch.cfg` — same macro for klipper-config-helper (`SHELL_SCRIPT`)
 - `tests/synth_test.py` — synthetic end-to-end validation
+- `tests/live_test.py` — offline validation of the --live correlation path
+
+## Experimental: live (during-print) measurement
+
+`pa_nc_calibrate.py --live` (or `live_measure: True` in `[scan]`) additionally
+records the bead at the deposition point *while the lines print*: band crops
+plus nozzle Y from motion_report, measured with the same row-band analyzer.
+After the normal sweep, the live trace is cross-correlated against the sweep
+profile to recover the window-to-nozzle offset, then per-line scores and the
+winning PA are printed side by side.
+
+Why it is opt-in: the camera is fixed-focus, and the sweep band lands on the
+focal plane only because the raised scan Z happens to put it there. Whether
+the melt pool at extrusion height sits on that arc is unverified — plus the
+live view measures the pressurized melt pool, not the relaxed bead, and
+toolhead vibration at print accelerations is unquantified. The correlation
+table answers all three: if the live trace reproduces the sweep ranking, the
+sweep pass becomes optional and the same reader can eventually watch ordinary
+prints. Offline validation: `tests/live_test.py`.
 
 ## Validation status
 - [x] Synthetic end-to-end: recovers PA 0.0472 vs true 0.045
+- [x] --live correlation path offline: shift recovered exactly, ranking matches sweep
 - [x] Live camera calibration on 3DO nozzle cam (1920×1080, band rows 620–680,
       px_per_mm 62.4, search center col 989)
 - [x] Live two-stage runs on Voron 2.4 / StealthBurner, PRILINE white ASA,
