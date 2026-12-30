@@ -6,7 +6,8 @@ CONFIG_DIR="${KLIPPER_CONFIG_DIR:-$HOME/printer_data/config}"
 
 say() { printf '\n\033[1;36m==>\033[0m %s\n' "$*"; }
 
-if systemctl is-active pa-overlay >/dev/null 2>&1 || [ -f /etc/systemd/system/pa-overlay.service ]; then
+if [ -f /etc/systemd/system/pa-overlay.service ] && \
+   grep -q "WorkingDirectory=$INSTALL_DIR" /etc/systemd/system/pa-overlay.service; then
   say "Removing overlay service"
   sudo systemctl disable --now pa-overlay || true
   sudo rm -f /etc/systemd/system/pa-overlay.service
