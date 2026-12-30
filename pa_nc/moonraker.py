@@ -10,6 +10,21 @@ class Moonraker:
         self.base = base_url.rstrip("/")
         self.s = requests.Session()
 
+    def _retry(self, fn, tries=6, delay=2.0):
+        """Run fn(), retrying transient Moonraker/Klipper unavailability
+        (Klippy restart window, 503, connection refused). A 400 means the
+        command itself was rejected — retrying that only wastes time."""
+        last = None
+        for i in range(tries):
+            try:
+                return fn()
+            except Exception as exc:
+                if "400" in str(exc):
+                    raise
+                last = exc
+                time.sleep(delay)
+        raise last
+
     def gcode(self, script, timeout=1800, wait_complete=True, expect_s=0.0):
         """Send gcode. With wait_complete=False the commands are queued and we
         return immediately (avoids the 60 s nginx proxy_read_timeout), along
@@ -19,20 +34,33 @@ class Moonraker:
         """
         if not wait_complete:
             wm = self.query_eventtime() + expect_s + 5.0
-            r = self.s.post(f"{self.base}/printer/gcode/script",
-                            json={"script": script, "hold_on_error": True},
-                            timeout=timeout)
-            r.raise_for_status()
+
+            def post():
+                r = self.s.post(f"{self.base}/printer/gcode/script",
+                                json={"script": script, "hold_on_error": True},
+                                timeout=timeout)
+                r.raise_for_status()
+            self._retry(post)
             return wm
-        r = self.s.post(f"{self.base}/printer/gcode/script",
-                        json={"script": script}, timeout=timeout)
-        r.raise_for_status()
+
+        def post2():
+            r = self.s.post(f"{self.base}/printer/gcode/script",
+                            json={"script": script}, timeout=timeout)
+            r.raise_for_status()
+        self._retry(post2)
         return None
 
     def query_eventtime(self):
-        r = self.s.get(f"{self.base}/printer/objects/query",
-                       params={"toolhead": ""}, timeout=5)
-        return r.json()["result"]["eventtime"]
+        def get():
+            r = self.s.get(f"{self.base}/printer/objects/query",
+                           params={"toolhead": ""}, timeout=5)
+            r.raise_for_status()
+            j = r.json()
+            if "result" not in j:
+                raise RuntimeError(
+                    f"moonraker: {j.get('error', {}).get('message', str(j)[:120])}")
+            return j["result"]["eventtime"]
+        return self._retry(get)
 
     def wait_idle(self, watermark=None, timeout=900, poll=1.0):
         """Idle = no print job AND (if given) wall-clock eventtime has passed the
@@ -52,10 +80,16 @@ class Moonraker:
         raise TimeoutError("printer did not become idle")
 
     def query(self, sections):
-        r = self.s.get(f"{self.base}/printer/objects/query",
-                       params={s: "" for s in sections}, timeout=10)
-        r.raise_for_status()
-        return r.json()["result"]["status"]
+        def get():
+            r = self.s.get(f"{self.base}/printer/objects/query",
+                           params={s: "" for s in sections}, timeout=10)
+            r.raise_for_status()
+            j = r.json()
+            if "result" not in j:
+                raise RuntimeError(
+                    f"moonraker: {j.get('error', {}).get('message', str(j)[:120])}")
+            return j["result"]["status"]
+        return self._retry(get)
 
     def set_pa_flag(self, value):
         """Reset/set the pattern completion flag (needs _pa_nc_flag macro)."""
