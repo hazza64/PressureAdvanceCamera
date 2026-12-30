@@ -29,6 +29,24 @@ the true pipeline latency (measured 30–41 ms on this rig; it wanders run to
 run). A bead-span auto-align stays in as a safety net; if the LED edge is
 unusable the conf fallback is used and the run says so.
 
+## Install
+On the machine running Klipper (the printer Pi):
+```bash
+curl -fsSL https://raw.githubusercontent.com/hazza64/PressureAdvanceCamera/pa-nc/install.sh | bash
+```
+The installer clones to `~/pacnc`, builds a venv, writes `conf/pa_nc.conf`,
+installs the `PA_NC` macro (auto-detects klipper-config-helper vs stock
+Moonraker `shell_command`), sets up the `pa-overlay` systemd service
+(self-healing measurement overlay on `:8082`), and symlinks a `pa_nc` CLI.
+
+Options via env or flags: `--dir`, `--config-dir`, `--moonraker-url`,
+`--camera-url`, `--no-overlay`. Example:
+```bash
+PA_NC_CAMERA=http://127.0.0.1:8081/?action=snapshot bash install.sh
+```
+Remove everything with `uninstall.sh` (add `--purge` to delete the directory).
+After install: restart Klipper, then do the one-time camera calibration below.
+
 ## Files
 - `pa_nc/analyzer.py` — fixed-row-band bead-width measurement + scoring
 - `pa_nc/pattern.py` — Y-direction slow-fast-slow stacked-column pattern generator
@@ -36,9 +54,10 @@ unusable the conf fallback is used and the run says so.
   fire-and-forget gcode blocks so long patterns survive proxy timeouts)
 - `pa_nc_calibrate.py` — orchestrator (print → scan → analyse → apply)
 - `overlay_stream.py` — self-healing MJPEG overlay with live scan annotation
-- `conf/pa_nc.conf` — config; MEASURE-marked values are one-time setup
-- `macros/pa_nc.cfg` — Klipper `PA_NC` macro (gcode_shell_script), `PA_NC X=20`
-  shifts the pattern +20 mm from the conf start
+- `install.sh` / `uninstall.sh` — crowsnest-style installer (venv, macro, service)
+- `conf/pa_nc.conf.example` — config template; MEASURE-marked values are one-time setup
+- `macros/pa_nc.cfg` — Klipper `PA_NC` macro (stock Moonraker `shell_command`)
+- `macros/pa_nc_ch.cfg` — same macro for klipper-config-helper (`SHELL_SCRIPT`)
 - `tests/synth_test.py` — synthetic end-to-end validation
 
 ## Validation status
