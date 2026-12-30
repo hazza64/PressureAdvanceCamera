@@ -147,12 +147,11 @@ def generate_pattern(p):
     g.append("G1 Z10 F600\nM107")
     if setup is True or setup in ("full", "reheat"):
         # Big anti-ooze retract, then KEEP the nozzle at print temp for the
-        # camera inspection: the sweep follows within a minute, the retract
-        # relieves melt pressure so nothing drools, and the fine pass skips
-        # the reheat soak entirely.
+        # camera inspection: the retract relieves melt pressure and the fine
+        # pass skips the reheat soak entirely. NO WIPE here: a drool bead
+        # reforms within ~3 s of any wipe, so the wipe belongs immediately
+        # before the sweep (script-side pre_scan), not after the extrusion.
         g.append(f"G1 E-{park_retract:.2f} F600")
-        if wipe:
-            g.append(wipe)
     elif wipe:
         g.append(wipe)
     # Completion flag: direct gcode never changes print_stats state, so the

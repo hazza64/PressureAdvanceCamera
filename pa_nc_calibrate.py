@@ -329,6 +329,26 @@ def ooze_check(mr, cfg, out_dir):
     return {"growths": growths, "growth": growth, "flagged": flagged}
 
 
+def pre_scan(mr, cfg, scan_dir):
+    """Pre-scan sequence: ooze check, then a FRESH WIPE, then return.
+
+    The wipe used to live at the end of the pattern, but a drool bead
+    reforms within ~3 s of any wipe — so the wipe belongs as close to the
+    sweep as possible. Order: check (measures the drool that formed during
+    the print+wait window), wipe (clears it), sweep starts seconds later
+    off a freshly wiped tip. run_scan repositions from the dock itself.
+    """
+    ooze = ooze_check(mr, cfg, scan_dir)
+    wipe = cfg.get("pattern", "wipe_macro", fallback="").strip()
+    if wipe:
+        print("[pa_nc] pre-scan wipe (sweep follows immediately)")
+        try:
+            mr.gcode(f"{wipe}\nM400")
+        except Exception as exc:
+            print(f"[pa_nc] pre-scan wipe failed: {exc}")
+    return ooze
+
+
 def score_frames(frames, lines, pas, cfg, label=""):
     """Score all lines from a scan pass. Trims 2 mm off line start/end seams."""
     band = (cfg.getint("camera", "measure_row_top"),
@@ -549,7 +569,7 @@ def main():
                     print("[pa_nc] pattern printed; stopping for camera calibration")
                     return
                 scan_dir = os.path.join(args.out, f"scan_{label}")
-                ooze = ooze_check(mr, cfg, scan_dir)
+                ooze = pre_scan(mr, cfg, scan_dir)
                 frames = run_scan(mr, cfg, lines, scan_dir)
                 scores, valid, pa_cand, idx_cand, score_cand = score_frames(
                     frames, lines, pas_coarse, cfg, label=label)
@@ -583,7 +603,7 @@ def main():
                       f"PA {pas_fine[0]:.4f}..{pas_fine[-1]:.4f})")
                 lines_f = submit_pattern(mr, pat_f)
                 scan_dir_f = os.path.join(args.out, f"scan_{label_f}")
-                ooze_f = ooze_check(mr, cfg, scan_dir_f)
+                ooze_f = pre_scan(mr, cfg, scan_dir_f)
                 frames_f = run_scan(mr, cfg, lines_f, scan_dir_f)
                 scores_f, valid_f, pa_f, idx_f, score_f = score_frames(
                     frames_f, lines_f, pas_fine, cfg, label=label_f)
