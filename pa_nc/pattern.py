@@ -59,12 +59,17 @@ def generate_pattern(p):
     heat_end = home_end = 1
     # Mosquito direct-drive rule of thumb: normal line retract = nozzle diameter
     retract = round(nd, 2)
-    park_retract = 2.0
+    park_retract = 10.0
     setup = p.get("setup", True)
     wipe = p.get("wipe_macro", "")
+    homed = str(p.get("homed_axes", ""))
+    xy_homed = "x" in homed and "y" in homed
+    z_homed = "z" in homed
     if setup is True or setup == "full":
-        # Mirror the user's PRINT_START: skew + mesh profile first, warm bed,
-        # home XY, probe-temp heat, wipe, QGL, then print temp + wipe + purge.
+        # Mirror the user's PRINT_START, but skip what is already done:
+        # home only unhomed axes, and skip QGL when the gantry is already
+        # fully homed (PRINT_START always QGLs after homing, so homed
+        # implies leveled since boot).
         g.append("SKEW_PROFILE LOAD=my_skew_profile")
         if p.get("bed_mesh"):
             g.append("BED_MESH_CLEAR")
@@ -73,15 +78,18 @@ def generate_pattern(p):
             g.append(f"SET_GCODE_OFFSET Z={p['z_offset']}")
         g.append(f"M140 S{p['bed_temp']}")
         g.append("M104 S150")
-        g.append("G28 X Y")          # home XY while bed/nozzle heat
-        g.append("M109 S150")        # nozzle probe temp (usually hit during homing)
-        g.append("G28 Z")
+        if not xy_homed:
+            g.append("G28 X Y")      # home XY while bed/nozzle heat
+        g.append("M109 S150")        # nozzle probe temp (no-op if already hot)
+        if not z_homed:
+            g.append("G28 Z")
         if wipe:
             g.append(wipe)           # preemptive wipe at 150 while bed finishes
         g.append(f"M190 S{p['bed_temp']}")
         heat_end = len(g)    # through the M190 bed wait: fire-and-forget
-        g.append("QUAD_GANTRY_LEVEL")
-        g.append("G28 Z")
+        if not (xy_homed and z_homed):
+            g.append("QUAD_GANTRY_LEVEL")
+            g.append("G28 Z")
         g.append("G0 Z20 F3000")
         g.append(f"M109 S{p['hotend_temp']}")
         if wipe:
@@ -97,8 +105,9 @@ def generate_pattern(p):
         home_end = len(g)
     elif setup == "reheat":
         # Subsequent pass (retry or fine sweep): already homed, QGL'd, meshed,
-        # and bed-hot. Reheat, restore the FULL parked filament (last line's
-        # retract + the 2 mm anti-ooze park retract), wipe, and prime.
+        # and bed-hot. Reheat (near-instant: nozzle is kept hot through the
+        # inspection sweep), restore the FULL parked filament (the 10 mm
+        # anti-ooze park retract + the last line's retract), wipe, and prime.
         g.append("G0 Z20 F3000")
         g.append(f"M109 S{p['hotend_temp']}")
         heat_end = len(g)    # through the M109 reheat wait: fire-and-forget
@@ -133,11 +142,11 @@ def generate_pattern(p):
         retracted = True
     g.append("G1 Z10 F600\nM107")
     if setup is True or setup in ("full", "reheat"):
-        # Large anti-ooze retract before cooling, wait until <=155 C, then wipe
-        # so the tip is solid and clean for the camera inspection pass.
-        g.append(f"G1 E-{park_retract:.2f} F1800")
-        g.append("M104 S150")
-        g.append("TEMPERATURE_WAIT SENSOR=extruder MAXIMUM=155")
+        # Big anti-ooze retract, then KEEP the nozzle at print temp for the
+        # camera inspection: the sweep follows within a minute, the retract
+        # relieves melt pressure so nothing drools, and the fine pass skips
+        # the reheat soak entirely.
+        g.append(f"G1 E-{park_retract:.2f} F600")
         if wipe:
             g.append(wipe)
     elif wipe:

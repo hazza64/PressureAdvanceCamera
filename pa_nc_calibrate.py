@@ -342,14 +342,13 @@ def submit_pattern(mr, pat):
               for _, y0, y1, t1, t2 in lines)
     # Watermark must cover setup time too: lines start only after heat+home.
     setup = pat.get("setup", True)
+    setup_s = 0.0
     if setup is True or setup == "full":
         setup_s = 420.0     # cold bed heat + homing + QGL + hotend soak
     elif setup == "reheat":
-        setup_s = 90.0      # hotend reheat + wipe + prime
-    else:
-        setup_s = 0.0
+        setup_s = 90.0      # reheat (near-instant, nozzle kept hot) + wipe + prime
     if setup is True or setup in ("full", "reheat"):
-        setup_s += 150.0    # tail park: cool-to-155 wait + wipe (in lines blk)
+        setup_s += 30.0     # tail park: big retract + hot wipe (no cool wait)
     if heat:
         mr.gcode(heat, wait_complete=False)
     if home:
@@ -471,6 +470,14 @@ def main():
             for attempt in range(max_retries + 1):
                 setup_mode = (False if args.inline else "full") if attempt == 0 else "reheat"
                 pat = build_pat(cfg, args, x_pos, pas_coarse, setup_mode)
+                if setup_mode == "full" and mr is not None:
+                    # Skip homing/QGL for whatever the machine already did
+                    # (PRINT_START always QGLs after homing: homed == leveled).
+                    try:
+                        pat["homed_axes"] = mr.query(["toolhead"])[
+                            "toolhead"].get("homed_axes", "")
+                    except Exception:
+                        pass
                 label = f"coarse-{attempt + 1}@X{x_pos:.0f}"
                 print(f"[pa_nc] printing {label} ({len(pas_coarse)} lines, "
                       f"PA {pas_coarse[0]:.4f}..{pas_coarse[-1]:.4f})")
