@@ -536,7 +536,15 @@ def submit_pattern(mr, pat, recorder=None):
     return lines
 
 
-def build_pat(cfg, args, x_pos, pas, setup_mode):
+def build_pat(cfg, args, x_pos, pas, setup_mode, live=False):
+    # Live mode prints slower by default: the PA bulge amplitude scales with
+    # the speed swing (still >> noise at 5/40), and lower speed means denser
+    # frame sampling of the fast segment, less ramp vibration, and a more
+    # relaxed melt pool closer to what the sweep measures afterwards.
+    slow = (cfg.getfloat("pattern", "live_slow_speed", fallback=5.0) if live
+            else cfg.getfloat("pattern", "slow_speed", fallback=10))
+    fast = (cfg.getfloat("pattern", "live_fast_speed", fallback=40.0) if live
+            else cfg.getfloat("pattern", "fast_speed", fallback=100))
     return {
         "x_start": x_pos,
         "y_start": cfg.getfloat("pattern", "y_start"),
@@ -544,8 +552,8 @@ def build_pat(cfg, args, x_pos, pas, setup_mode):
         "line_length": cfg.getfloat("pattern", "line_length", fallback=0.0),
         "line_gap": cfg.getfloat("pattern", "line_gap", fallback=2.0),
         "pa_values": pas,
-        "slow_speed": cfg.getfloat("pattern", "slow_speed", fallback=10),
-        "fast_speed": cfg.getfloat("pattern", "fast_speed", fallback=100),
+        "slow_speed": slow,
+        "fast_speed": fast,
         "hotend_temp": args.hotend_temp or cfg.getfloat("pattern", "hotend_temp"),
         "bed_temp": args.bed_temp or cfg.getfloat("pattern", "bed_temp"),
         "bed_mesh": cfg.get("pattern", "bed_mesh", fallback=""),
@@ -651,7 +659,7 @@ def main():
             coarse_ok = False
             for attempt in range(max_retries + 1):
                 setup_mode = (False if args.inline else "full") if attempt == 0 else "reheat"
-                pat = build_pat(cfg, args, x_pos, pas_coarse, setup_mode)
+                pat = build_pat(cfg, args, x_pos, pas_coarse, setup_mode, live=live_on)
                 label = f"coarse-{attempt + 1}@X{x_pos:.0f}"
                 print(f"[pa_nc] printing {label} ({len(pas_coarse)} lines, "
                       f"PA {pas_coarse[0]:.4f}..{pas_coarse[-1]:.4f})")
@@ -693,7 +701,7 @@ def main():
                 n_lines = len(pas_coarse)
                 fine_step = (hi - lo) / max(n_lines - 1, 1)
                 pas_fine = pa_values(lo, hi, fine_step)
-                pat_f = build_pat(cfg, args, x_pos, pas_fine, "reheat")
+                pat_f = build_pat(cfg, args, x_pos, pas_fine, "reheat", live=live_on)
                 label_f = f"fine@X{x_pos:.0f}"
                 print(f"[pa_nc] printing {label_f} ({len(pas_fine)} lines, "
                       f"PA {pas_fine[0]:.4f}..{pas_fine[-1]:.4f})")

@@ -72,3 +72,10 @@ margin_mm: 3.0
 # mount geometry allows it at extrusion height — unverified, hence opt-in.
 # Same as passing --live on the command line.
 live_measure: False
+# Live mode prints the pattern slower (mm/s). Bulge amplitude scales with
+# the speed swing; 5/40 keeps it far above the noise floor while giving the
+# camera ~0.75 frames/mm on the fast segment and gentler ramps. NOTE: this
+# changes the bead the SWEEP sees too (same lines) — score thresholds were
+# tuned at 10/100, so treat max_good_score as advisory on live runs.
+live_slow_speed: 5.0
+live_fast_speed: 40.0
