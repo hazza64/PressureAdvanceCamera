@@ -1,174 +1,80 @@
+# pa_nc — Pressure Advance, Nozzle-Cam
 
-# Pressure Advance Camera Calibration for Klipper
+Fork of [undingen/PressureAdvanceCamera](https://github.com/undingen/PressureAdvanceCamera)
+reworked for an **angled nozzle camera** (3DO Nozzle Camera class) instead of a
+top-down endoscope. No cloud (fal.ai) dependency — pure local OpenCV.
 
-This project introduces a tool to automatically calibrate the **pressure advance** setting for FDM 3D printers running the **Klipper firmware** using a low cost USB (endoscope) **camera** 📸 and computer vision. Pressure advance is a key feature in Klipper that enhances print quality by fine-tuning extruder behavior during acceleration and deceleration. By leveraging a camera to analyze a test pattern before each print, this tool simplifies and automates the calibration process, saving time and effort for users.
+## The trick
+Upstream prints PA test lines along X and photographs the whole pattern from
+above. A nozzle cam can't do that: ~15 mm FOV, angled view. So we rotate the
+pattern: each PA value gets a line **along Y** with slow→fast→slow speed
+transitions along Y. All nine lines share one X and stack end-to-end
+(Y20→Y280), so the whole set is read in **one continuous Y sweep** at 15 mm/s
+while frames are mapped to machine Y through Moonraker's live motion
+trajectory — no stop-start, no homography, no distortion correction: the line
+passes through a fixed row band of the image at constant scale and focus.
+The line whose width profile is steadiest across the speed transitions wins;
+the best PA is parabolically interpolated between neighbouring lines.
 
-Please watch this Video where I explain the project: 
+## Two-stage calibration
+Coarse pass (PA 0.000–0.120) → scan → fine pass (±0.015 around the coarse
+winner) → scan → apply. Runs re-index X by 5 mm on retry so the nozzle never
+plows through existing beads.
 
-[![YouTube Video](https://img.youtube.com/vi/LptiyxAR9nc/0.jpg)](https://youtu.be/LptiyxAR9nc)
+## LED-edge latency trigger
+Camera pipeline latency is measured, not guessed: nozzle LEDs are off during
+the approach move and switched on in the same gcode block that starts the
+sweep. The brightness jump in the frame stream minus the motion-start time is
+the true pipeline latency (measured 30–41 ms on this rig; it wanders run to
+run). A bead-span auto-align stays in as a safety net; if the LED edge is
+unusable the conf fallback is used and the run says so.
 
-## ⚠️ Disclaimer
+## Files
+- `pa_nc/analyzer.py` — fixed-row-band bead-width measurement + scoring
+- `pa_nc/pattern.py` — Y-direction slow-fast-slow stacked-column pattern generator
+- `pa_nc/moonraker.py` — minimal Moonraker HTTP client (eventtime watermarks,
+  fire-and-forget gcode blocks so long patterns survive proxy timeouts)
+- `pa_nc_calibrate.py` — orchestrator (print → scan → analyse → apply)
+- `overlay_stream.py` — self-healing MJPEG overlay with live scan annotation
+- `conf/pa_nc.conf` — config; MEASURE-marked values are one-time setup
+- `macros/pa_nc.cfg` — Klipper `PA_NC` macro (gcode_shell_script), `PA_NC X=20`
+  shifts the pattern +20 mm from the conf start
+- `tests/synth_test.py` — synthetic end-to-end validation
 
-🚧 Early development version - verify results manually. Not responsible for damage. Test in safe environment first.
+## Validation status
+- [x] Synthetic end-to-end: recovers PA 0.0472 vs true 0.045
+- [x] Live camera calibration on 3DO nozzle cam (1920×1080, band rows 620–680,
+      px_per_mm 62.4, search center col 989)
+- [x] Live two-stage runs on Voron 2.4 / StealthBurner, PRILINE white ASA,
+      250/65 on textured PEI: converged PA 0.035 (fine valley 0.034–0.037);
+      an independent earlier run agreed within ±0.004
+- [x] Re-scan repeatability: coarse column re-scored within 1% of original
+- [x] LED-edge latency trigger: 30–41 ms measured, auto-align residual ±0.4 mm
 
-## ✨ Features
+## One-time camera calibration
+1. `offset_x/y`: jog nozzle tip onto a marker dot, note position; jog until the
+   dot sits at `search_center_x` in the image; delta = camera offset.
+2. `inspect_z`: Z where the bed is sharp in the band rows (focus distance).
+3. `measure_row_top/bottom`: snapshot a printed line, pick a sharp 40-60 px band
+   the line sweeps through.
+4. `px_per_mm`: photograph two pattern lines (4 mm spacing), measure centre
+   distance in px, divide.
 
-- **Automated Calibration:** Prints and captures a test pattern with a camera and determines the optimal pressure advance value.
-- **Affordable Hardware:** Uses a low-cost USB endoscope camera (around €6) for image capture.
-- **Open Source:** Licensed under **GPL3** which allows even commercial use, welcoming community contributions and modifications.
-
-## 🤖 How It Works
-
-1. **Test Pattern Creation:**
-   - At the start of a print, the printer draws a series of lines with varying pressure advance values.
-2. **Image Capture:**
-   - The camera moves to the center of the test pattern takes a picture of it.
-3. **Image Analysis:**
-   - The image is processed using the open BirefNet model via the fal.ai API, which removes the background (build-plate) - I hope to get rid of this step in the future and run a small local model instead but until now this is required.
-   - We identify the rectangle drawn in the pattern and crop it and fix the horrible lens distortion the cheap camera introduces.
-   - Afterwards we identify the smoothest and most continuous line using OpenCV Computer Vision algorithms.
-4. **Calibration Application:**
-   - The software sets the optimal pressure advance value, and the printer continues the print with this setting.
+## Usage
+```
+PA_NC              # print pattern, scan, apply best PA
+PA_NC RESCAN=1     # pattern already on bed: rescan + apply
+PA_NC APPLY=0      # analyse only
+PA_NC X=20         # shift pattern +20 mm from conf x_start (fresh beads)
+```
+Per-tool note for toolchangers (StealthChanger/KTC-Easy): run once per
+tool/material and store the result in the per-tool `SET_PRESSURE_ADVANCE`
+line rather than globally.
 
 ## Requirements
+Klipper + Moonraker, any camera exposing an MJPEG stream (`stream_url`) and a
+snapshot endpoint, a nozzle LED toggle gcode (`SET_NOZZLE_LEDS_ON/OFF` on
+BTT boards), and Python 3.10+ with numpy, opencv-python-headless, requests.
 
-- **Camera:**
-   - A **cheap USB endoscope camera** (approximately €5). Ensure it is **full HD** and has a **flexible cable** (they also sell a semi-solid one which likely cause problems). Theoretical a webcam could also work if it can focus on something about 10cm away. [Here](https://www.aliexpress.com/item/1005006521256206.html) is the one I bought.
-- **Mounting:**
-   - The camera must be securely mounted on the printhead, facing straight down. [Here](https://www.printables.com/model/1233276-8mm-endoscope-camera-mount-using-existing-bltouch) you can find the mount I use which reuses the existing BLTouch mount
-- **free USB Port**
-- **Klipper and ssh access**
-
-## 🚀 Setup
-
-### Hardware Setup
-
-1. **Mount the Camera:**
-   - Attach a USB endoscope camera to the printhead, facing straight down at the build plate.
-   - A sample mount for the **Ender 3** using the BLTouch mount is provided here.
-2. **Camera Orientation:**
-   - Plug the camera into a phone first to verify orientation or if setup in crowsnest: check in the browser. Rotate it **90° to the left** so that the test pattern lines run from top to bottom in the captured image, maximizing the camera’s resolution.
-3. **Lighting:**
-   - Ensure adequate lighting with no significant glare or reflections on the build plate where the test pattern will be printed.
-4. **Connect the Camera:**
-   - Plug the camera into the printer’s USB port.
-
-### Software Setup
-
-To set up the software, follow these steps on the printer:
-
-1. **Clone the Repository:**
-   ```sh
-   git clone https://github.com/undingen/PressureAdvanceCamera.git
-   ```
-2. **Navigate to the Project Directory:**
-   ```sh
-   cd PressureAdvanceCamera
-   ```
-3. **Add Your FAL API Key:**
-   Create a file named `fal.key` and insert your API key from [fal.ai](https://fal.ai) (used to remove the background of the captured image):
-   Make sure to never share this API key with anyone!
-   ```sh
-   echo "<FAL_KEY>" > fal.key
-   ```
-4. **Link to Klipper Extras:**
-   Create a symbolic link to the Klipper extras directory to add the extension:
-   ```sh
-   ln -s `pwd`/pressure_advance_camera.py ../klipper/klippy/extras/
-   ```
-5. **Install Dependencies:**
-   Install the `fal-client` package using pip and OpenCV (distro package):
-   ```sh
-   pip3 install fal-client
-   sudo apt install python3-opencv -y
-   ```
-
-### Software Configuration
-
-1. **Crowsnest Check (if camera is configured in Crownsnest else skip this step):**
-   - Ensure the camera uses the best resolution available in your `crowsnest.conf` configuration.
-     ```
-     resolution: 1920x1080
-     ```
-2. **Update `printer.cfg`:**
-   - Add the following section to your Klipper `printer.cfg` file and cheange the values:
-     ```ini
-     [pressure_advance_camera]
-     camera_offset_x: -23    # X offset from nozzle to camera, negative is left of nozzle
-     camera_offset_y: -20    # Y offset from nozzle to camera, negative is in front of nozzle
-     photo_height: 50        # Height in mm to position the nozzle for photo. For my cam 5-6cm
-     ```
-   - If multiple cameras are connected, set the `camera_id` parameter to the appropriate OpenCV camera ID.
-3. **Check that the extension:**
-   - Check that klipper uses the extensions by executing `HELP` inside the console and looking for GCodes called `DRAW_PRESSURE_ADVANCE_PATTERN` or `SET_PRESSURE_ADVANCE_CAMERA`. If this does not show up make sure you created the symlink and the printer.cfg entry and restart Klipper.
-
-### Default Configuration
-
-The following parameters are pre-configured and only need adjustment if your setup differs from the default (and some like the temperture is best to overwrite directly in the GCode by passing it as argument):
-
-```ini
-[pressure_advance_camera]
-camera_offset_x:        # X offset from nozzle to camera, negative is left of nozzle
-camera_offset_y:        # Y offset from nozzle to camera, negative is infront of nozzle
-photo_height:           # Height in mm to position the nozzle for photo - for my cam 5-6cm
-
-script_path: ~/PressureAdvanceCamera/pa_calibrate.py
-#camera_id: 0            # OpenCV Camera ID or crowsnest url
-camera_id: "http://localhost/webcam/?action=snapshot"
-x_start: 2              # where to start the pattern
-y_start: 2              # where to start the pattern
-pa_start: 0.0
-pa_end: 0.1
-pa_step: 0.005
-hotend_temp: 200        # Hotend temperature
-bed_temp: 60            # Bed temperature
-line_spacing: 3
-width: 40
-timeout: 600
-speed: 100              # Speed for the fast segments
-bed_mash:               # Name of the bed mesh to load, e.g. "default"
-```
-
-### Slicer Settings
-For now only tested with OrcaSlicer (but this could ofcourse also be directly done inside the Klipper macros):
-- Create a copy of your printers profile but under **Machine start G-Code** prepend this:
-```
-DRAW_PRESSURE_ADVANCE_PATTERN HOTEND_TEMP=[nozzle_temperature] BED_TEMP=[bed_temperature]
-SET_PRESSURE_ADVANCE_CAMERA
-```
-- Make a copy of you filament profile but **uncheck** "Enable pressure advance" (else the emitted GCode would overwrite auto configed value).
-
-## Software Dependencies
-
-- **fal.ai API Key:**
-   - Required for image segmentation due to the challenges of detecting lines with poor lighting and low-quality cameras. The project uses a open **BirefNet model** hosted on fal.ai’s servers.
-   - Costs are minimal (less than **$0.01 per frame/print**), and new users may receive $1 credit upon signing up at [fal.ai](https://fal.ai). *(Note: I have no affiliation with fal.ai and hope I can change the project in the future todo all computation localy.)*
-- **Python Packages:**
-   - Install `fal-client` as outlined in the installation steps (OpenCV, numpy and Matplotlib should already be installed).
-
-## 🐉 Limitation
-
-If the contrast between the build-plate and filament is poor — meaning if you as a human cannot reliably detect the best line from the camera image — the software will also fail. It's important to have enough light for the camera to take a good picture while also avoiding glare spots that obstruct the view.
-
-
-## Support me
-
-If you find this project useful please support me so that I can spend more time on this project:
-
-  [!["Github Sponsor"](./res/github_sponsor.png)](https://github.com/sponsors/undingen)
-  [![Patreon](./res//patreon.png)](https://www.patreon.com/bePatron?u=10741923)
-  [!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/hiernichterfunden)
-
-## 🌐 Data Collection for future local model
-
-- All captured images are saved in a subdirectory called **`images`**.
-- Users are encouraged to email me the images undingen+pa@gmail.com or upload the images to [this Issue](https://github.com/undingen/PressureAdvanceCamera/issues/1) (after ensuring no private information is included!). This data will help train a smaller, future model that can run directly on the printer. But for this to succeed a lot of different training examples are required...
-
-## 📜 License
-
-This project is licensed under the **GNU General Public License v3.0 (GPL3)**. This means it is free to use, modify, and distribute, but any modifications must also be shared under the same open-source license.
-
-## 🤝 Contributions
-
-This is an **early-stage project**, and contributions are warmly welcomed! Whether it’s code improvements, bug fixes, documentation updates, or simply feedback, your input is invaluable. Please feel free to open issues or submit pull requests on GitHub.
-
+## License
+GPL-3.0, same terms as upstream (undingen/PressureAdvanceCamera).

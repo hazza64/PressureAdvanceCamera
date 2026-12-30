@@ -1,3 +1,8 @@
+__pycache__/
 *.pyc
-*.key
-images/*
+.venv/
+venv/
+pa_nc_run/
+*.bak*
+*.log
+.env
