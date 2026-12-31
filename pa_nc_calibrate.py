@@ -36,7 +36,7 @@ def load_conf(path):
 
 
 def analyzer_capture(snap):
-    from pa_nc.moonraker import capture
+    from pa_nc.moonraker_client import capture
     return capture(snap)
 
 
@@ -513,7 +513,7 @@ def main():
     need_mr = (not args.skip_pattern) or args.scan_only
     mr = None
     if need_mr:
-        from pa_nc.moonraker import Moonraker
+        from pa_nc.moonraker_client import Moonraker
         mr = Moonraker(cfg.get("connection", "moonraker_url",
                                fallback="http://localhost:7126"))
 
