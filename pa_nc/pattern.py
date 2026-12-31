@@ -104,7 +104,7 @@ def generate_pattern(p):
         g.append(f"G1 Z{eh:.2f} F1000")
         g.append("G1 X130 E16 F1200")
         g.append(f"G1 E-{retract:.2f} F1800")
-        g.append("G1 Z5 F300")
+        g.append("G1 Z5 F1200")
         retracted = True
         home_end = len(g)
     elif setup == "reheat":
@@ -123,13 +123,13 @@ def generate_pattern(p):
         g.append(f"G1 Z{eh:.2f} F1000")
         g.append(f"G1 Y17.00 E{11.0 * rate * 2.5:.4f} F1200")
         g.append(f"G1 E-{retract:.2f} F1800")
-        g.append("G1 Z5 F300")
+        g.append("G1 Z5 F1200")
         retracted = True
         home_end = len(g)
     else:
         # INLINE mode: called from PRINT_START after purge — already hot,
         # homed, QGL'd, wiped and meshed; do not touch temps or home again.
-        g.append("G1 Z5 F300")
+        g.append("G1 Z5 F1200")
         retracted = False
     for i, pa in enumerate(pas):
         x, y0, y1, t1, t2 = lines[i]
@@ -144,7 +144,7 @@ def generate_pattern(p):
         g.append(f"G1 F{slow}\nG1 Y{y1:.2f} E{(y1 - t2) * rate:.4f}")
         g.append(f"G1 E-{retract:.2f} F1800")
         retracted = True
-    g.append("G1 Z10 F600\nM107")
+    g.append("G1 Z10 F1200\nM107")
     if setup is True or setup in ("full", "reheat"):
         # Big anti-ooze retract, then KEEP the nozzle at print temp for the
         # camera inspection: the retract relieves melt pressure and the fine

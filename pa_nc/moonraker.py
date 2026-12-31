@@ -121,7 +121,7 @@ class Moonraker:
         if not all(a in axes for a in "xyz"):
             self.gcode("G28\nM400")
 
-    def move(self, x=None, y=None, z=None, speed=60):
+    def move(self, x=None, y=None, z=None, speed=150):
         parts = [f"{a}{v}" for a, v in (("X", x), ("Y", y), ("Z", z)) if v is not None]
         self.gcode("G1 " + " ".join(parts) + f" F{int(speed * 60)}\nM400")
 

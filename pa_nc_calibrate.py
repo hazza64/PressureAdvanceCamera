@@ -67,12 +67,12 @@ def run_scan_step(mr, cfg, lines, scan_dir):
 
     mr.gcode("G90\nM220 S100")
     mr.ensure_homed()
-    mr.gcode(f"G1 Z{z} F300\nM400")
+    mr.gcode(f"G1 Z{z} F1200\nM400")
     os.makedirs(scan_dir, exist_ok=True)
     frames = []
     y = y_lo - margin
     while y <= y_hi + margin:
-        mr.move(x=x - dx, y=y - dy, speed=60)
+        mr.move(x=x - dx, y=y - dy, speed=150)
         time.sleep(settle)
         frame = analyzer_capture(snap)
         _save_annotated(frame, scan_dir, y, top, bot, cx, hw)
@@ -118,7 +118,7 @@ def run_scan_continuous(mr, cfg, lines, scan_dir):
     # Go dark for the approach move; the LED rising edge queued with the sweep
     # start is the timing trigger (measured below), so the conf cam_latency_s
     # is only a fallback.
-    mr.gcode(f"SET_NOZZLE_LEDS_OFF\nG1 Z{z} F300\nG1 X{x - dx:.2f} Y{y_start - dy:.2f} F3600\nM400")
+    mr.gcode(f"SET_NOZZLE_LEDS_OFF\nG1 Z{z} F1200\nG1 X{x - dx:.2f} Y{y_start - dy:.2f} F9000\nM400")
     time.sleep(0.3)
 
     os.makedirs(scan_dir, exist_ok=True)
@@ -293,7 +293,7 @@ def ooze_check(mr, cfg, out_dir):
     roi = (slice(max(0, top - 60), max(1, top - 5)),
            slice(max(0, cx - half), cx + half))
     try:
-        mr.gcode(f"G1 Z{z} F300\nM400")
+        mr.gcode(f"G1 Z{z} F1200\nM400")
     except Exception:
         return None
     frames_dir = os.path.join(out_dir, "ooze")
