@@ -6,3 +6,8 @@ pa_nc_run/
 *.bak*
 *.log
 .env
+# machine-specific live config (only the .example is tracked)
+conf/pa_nc.conf
+# local calibration scratch / stale experiment dirs
+calib/
+_flat_stale/
