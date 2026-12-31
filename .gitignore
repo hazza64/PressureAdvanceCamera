@@ -2,7 +2,7 @@ __pycache__/
 *.pyc
 .venv/
 venv/
-pa_nc_run/
+pa_nc_run*/
 *.bak*
 *.log
 .env
