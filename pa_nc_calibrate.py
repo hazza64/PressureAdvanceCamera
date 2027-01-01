@@ -330,22 +330,28 @@ def ooze_check(mr, cfg, out_dir):
 
 
 def pre_scan(mr, cfg, scan_dir):
-    """Pre-scan sequence: ooze check, then a FRESH WIPE, then return.
+    """Pre-scan sequence per user spec: wipe, ooze check, wipe, inspect.
 
-    The wipe used to live at the end of the pattern, but a drool bead
-    reforms within ~3 s of any wipe — so the wipe belongs as close to the
-    sweep as possible. Order: check (measures the drool that formed during
-    the print+wait window), wipe (clears it), sweep starts seconds later
-    off a freshly wiped tip. run_scan repositions from the dock itself.
+    The first wipe (right after the pattern-side park retract) gives the
+    ooze check a clean baseline, so it measures what actually weeps from a
+    clean tip during the check window. The second wipe clears that drool
+    seconds before the sweep starts.
     """
-    ooze = ooze_check(mr, cfg, scan_dir)
     wipe = cfg.get("pattern", "wipe_macro", fallback="").strip()
-    if wipe:
-        print("[pa_nc] pre-scan wipe (sweep follows immediately)")
+
+    def _wipe(label):
+        if not wipe:
+            return
+        print("[pa_nc] %s (sweep follows immediately)" % label
+              if "pre-scan" in label else "[pa_nc] %s" % label)
         try:
-            mr.gcode(f"{wipe}\nM400")
+            mr.gcode(wipe + chr(10) + "M400")
         except Exception as exc:
-            print(f"[pa_nc] pre-scan wipe failed: {exc}")
+            print("[pa_nc] %s failed: %s" % (label, exc))
+
+    _wipe("post-extrusion wipe (clean baseline for ooze check)")
+    ooze = ooze_check(mr, cfg, scan_dir)
+    _wipe("pre-scan wipe")
     return ooze
 
 
