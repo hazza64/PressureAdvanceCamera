@@ -78,7 +78,7 @@ def generate_pattern(p):
         if p.get("bed_mesh"):
             g.append("BED_MESH_CLEAR")
             g.append(f"BED_MESH_PROFILE LOAD={p['bed_mesh']}")
-        if p.get("z_offset"):
+        if p.get("z_offset") is not None:
             g.append(f"SET_GCODE_OFFSET Z={p['z_offset']}")
         g.append(f"M140 S{p['bed_temp']}")
         g.append("M104 S150")

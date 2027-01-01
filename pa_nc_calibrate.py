@@ -452,8 +452,9 @@ def build_pat(cfg, args, x_pos, pas, setup_mode):
         "fast_speed": cfg.getfloat("pattern", "fast_speed", fallback=100),
         "hotend_temp": args.hotend_temp or cfg.getfloat("pattern", "hotend_temp"),
         "bed_temp": args.bed_temp or cfg.getfloat("pattern", "bed_temp"),
-        "bed_mesh": cfg.get("pattern", "bed_mesh", fallback=""),
-        "z_offset": cfg.getfloat("pattern", "z_offset", fallback=0.0),
+        "bed_mesh": args.bed_mesh or cfg.get("pattern", "bed_mesh", fallback=""),
+        "z_offset": args.z_offset if args.z_offset is not None
+                    else cfg.getfloat("pattern", "z_offset", fallback=0.0),
         "wipe_macro": cfg.get("pattern", "wipe_macro", fallback=""),
         "nozzle_diameter": args.nozzle_diameter or cfg.getfloat(
             "pattern", "nozzle_diameter", fallback=0.4),
@@ -484,6 +485,11 @@ def main():
     ap.add_argument("--x-offset", type=float, default=0.0,
                     help="shift the whole pattern this much +X from conf "
                          "x_start (mm); applied on top of the default")
+    ap.add_argument("--bed-mesh", default=None,
+                    help="override conf bed_mesh profile (e.g. garolite)")
+    ap.add_argument("--z-offset", type=float, default=None,
+                    help="override conf z_offset applied via SET_GCODE_OFFSET "
+                         "(0 clears any leftover plate offset)")
     ap.add_argument("--inline", action="store_true",
                     help="called from PRINT_START: skip heat/home/mesh, "
                          "printer already hot, homed and purged")
