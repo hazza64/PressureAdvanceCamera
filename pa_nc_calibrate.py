@@ -431,7 +431,7 @@ def submit_pattern(mr, pat):
     if setup is True or setup == "full":
         setup_s = 420.0     # cold bed heat + homing + QGL + hotend soak
     elif setup == "reheat":
-        setup_s = 90.0      # reheat (near-instant, nozzle kept hot) + wipe + prime
+        setup_s = 150.0     # reheat from the 80%-temp inspection hold + wipe + prime
     if setup is True or setup in ("full", "reheat"):
         setup_s += 30.0     # tail park: big retract + hot wipe (no cool wait)
     if heat:

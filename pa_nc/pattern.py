@@ -146,12 +146,17 @@ def generate_pattern(p):
         retracted = True
     g.append("G1 Z10 F1200\nM107")
     if setup is True or setup in ("full", "reheat"):
-        # Big anti-ooze retract, then KEEP the nozzle at print temp for the
-        # camera inspection: the retract relieves melt pressure and the fine
-        # pass skips the reheat soak entirely. NO WIPE here: a drool bead
-        # reforms within ~3 s of any wipe, so the wipe belongs immediately
-        # before the sweep (script-side pre_scan), not after the extrusion.
+        # Big anti-ooze retract, then COOL to ~80% of print temp for the
+        # camera window (user spec): viscosity climbs steeply just below
+        # print temp, so the hydrostatic weep nearly stops, yet the melt
+        # stays well above min_extrude_temp — unlike the old 150 C hold,
+        # which partly froze the melt and starved the fine pass. The fine
+        # pass starts with M109 S{print_temp} and simply waits out the
+        # ~60 s reheat. NO WIPE here: a drool bead reforms within ~3 s of
+        # any wipe, so wipes live script-side in pre_scan (check between).
         g.append(f"G1 E-{park_retract:.2f} F600")
+        cool = int(round(p["hotend_temp"] * float(p.get("cool_frac", 0.8))))
+        g.append(f"M104 S{cool}")
     elif wipe:
         g.append(wipe)
     # Completion flag: direct gcode never changes print_stats state, so the
