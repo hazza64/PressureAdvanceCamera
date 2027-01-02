@@ -21,6 +21,12 @@ of the image at constant scale and focus. Within a line PA is constant, so
 width *variation* across the speed transitions is the signal: the steadiest
 line wins, and the best PA is interpolated between neighbouring lines.
 
+What the camera sees mid-sweep — a black ASA-CF bead (dark-on-light
+auto-polarity) crossing the fixed measurement band on a Garolite sheet,
+nozzle top-of-frame, earlier lines of the column at left:
+
+![Sweep frame: bead crossing the measurement band](res/scan_frame.jpg)
+
 ## Two-stage calibration
 Coarse pass (PA 0.000–0.120) → scan → fine pass (`fine_span`, default ±0.015,
 around the coarse winner) → scan → apply. Each run takes an X offset (`X=`) so
