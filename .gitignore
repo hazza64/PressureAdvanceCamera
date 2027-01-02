@@ -11,3 +11,5 @@ conf/pa_nc.conf
 # local calibration scratch / stale experiment dirs
 calib/
 _flat_stale/
+
+.venv-test/
