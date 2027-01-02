@@ -98,11 +98,12 @@ def generate_pattern(p):
         g.append(f"M109 S{p['hotend_temp']}")
         if wipe:
             g.append(wipe)
-        # Purge line matching PRINT_START (X10->X130 at Y5, E16): primes the
+        # Purge line matching PRINT_START (X10->X130 at Y5): primes the
         # nozzle cleanly on the bed without midair drool over the brush.
+        # Density scales with nozzle: 16 mm E at 0.4 mm -> E = 40 x nd.
         g.append("G1 X10 Y5 F9000")
         g.append(f"G1 Z{eh:.2f} F1000")
-        g.append("G1 X130 E16 F1200")
+        g.append(f"G1 X130 E{40 * nd:.1f} F1200")
         g.append(f"G1 E-{retract:.2f} F1800")
         g.append("G1 Z5 F1200")
         retracted = True

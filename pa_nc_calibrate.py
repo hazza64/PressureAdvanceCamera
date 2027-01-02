@@ -637,8 +637,18 @@ def main():
         print(f"Best line: {best_i + 1}")
         print(f"Best pressure advance value: {best_pa:.6f}")
 
+        # Record WHAT was calibrated: a PA winner is only meaningful with the
+        # nozzle/temp it was measured on (PA is nozzle- and temp-dependent).
+        meta = {
+            "nozzle_diameter": args.nozzle_diameter or cfg.getfloat(
+                "pattern", "nozzle_diameter", fallback=0.4),
+            "hotend_temp": args.hotend_temp or cfg.getfloat(
+                "pattern", "hotend_temp"),
+            "bed_temp": args.bed_temp or cfg.getfloat("pattern", "bed_temp"),
+        }
         with open(os.path.join(args.out, "result.json"), "w") as f:
-            json.dump({"best_pa": best_pa, "passes": passes_log}, f, indent=2)
+            json.dump({"best_pa": best_pa, **meta, "passes": passes_log},
+                      f, indent=2)
 
         if mr is not None and not args.no_apply:
             mr.gcode(f"SET_PRESSURE_ADVANCE ADVANCE={best_pa:.6f}")
